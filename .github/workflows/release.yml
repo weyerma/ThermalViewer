@@ -1,0 +1,35 @@
+name: Release
+
+# Push a tag like v1.1 -> builds a universal (arm64 + x86_64) DMG and attaches it to a GitHub release.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  dmg:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Take version from tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${GITHUB_REF_NAME#v}" Resources/Info.plist
+
+      - name: Build universal DMG
+        run: ./make_dmg.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ThermalViewer-dmg
+          path: build/*.dmg
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: build/*.dmg
+          generate_release_notes: true

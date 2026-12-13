@@ -1,0 +1,115 @@
+<p align="center"><img src="docs/icon.png" width="128" alt="ThermalViewer icon"></p>
+
+# ThermalViewer
+
+A native macOS viewer for cheap USB thermal cameras based on **InfiRay Tiny1-B / Tiny1-C** modules (256×192).
+It replaces the Windows-only vendor tool ("Thermal Analysis System") that ships with these cameras.
+
+Built with Swift, SwiftUI and AVFoundation. No drivers and no extra libraries needed. Runs on Apple Silicon and Intel, macOS 13 or newer.
+
+![Screenshot](docs/screenshot.jpg)
+
+## Features
+
+- Live thermal image with real temperatures (not just the 8-bit greyscale picture a webcam app shows)
+- 13 colour palettes (Iron, White/Black Hot, Rainbow, Lava, Arctic, Magma, Isotherm, …)
+- Automatic (smoothed) or fixed temperature range, colour bar with scale
+- Markers for maximum, minimum and centre, plus the temperature under the mouse pointer
+- Emissivity, reflected-temperature and offset correction
+- Rotate and flip, optional interpolation, full screen
+- Snapshot (⌘S): PNG plus a CSV with the full temperature matrix, saved to `~/Pictures/ThermalViewer/`
+- Shutter / flat-field calibration (⌘K)
+- Raw-frame dump for debugging new camera models
+- English and German UI, following the system language
+
+## Supported cameras
+
+The app looks for a UVC camera that offers a double-height frame (e.g. 256×384): the image in the top half and the temperature data in the bottom half.
+Known USB IDs that use this layout:
+
+| USB ID | Device |
+|---|---|
+| `0BDA:3901` | InfiRay Tiny1-B / Tiny1-C modules (many no-name PCB/repair thermal cameras) |
+| `0BDA:5830` | TOPDON TC001 |
+| `0BDA:5840` | InfiRay P2 Pro |
+
+Tested so far: a Tiny1-C based camera on an Intel MacBook Pro. Reports for other models are welcome. Please open an issue and attach a raw dump (see below).
+
+## Install
+
+Download the DMG from the [Releases](../../releases) page and drag the app to Applications.
+
+The release builds are not notarized, so Gatekeeper blocks the first launch. Allow it once under
+*System Settings › Privacy & Security › Open Anyway*, or run:
+
+```
+xattr -dr com.apple.quarantine /Applications/ThermalViewer.app
+```
+
+## Build from source
+
+You need the Xcode Command Line Tools (`xcode-select --install`). Full Xcode is not needed.
+
+```
+./build_app.sh                 # -> build/ThermalViewer.app (native architecture)
+./make_dmg.sh                  # -> build/ThermalViewer-<version>.dmg (universal arm64 + x86_64)
+```
+
+`make_dmg.sh` can also sign with a Developer ID and notarize:
+
+```
+xcrun notarytool store-credentials tv-notary --apple-id <mail> --team-id <TEAMID> --password <app-specific-pw>
+SIGN_ID="Developer ID Application: Name (TEAMID)" NOTARY_PROFILE=tv-notary ./make_dmg.sh
+```
+
+Pushing a tag like `v1.1` makes the GitHub Actions workflow build the universal DMG and attach it to a release.
+
+## How it works
+
+The camera is a standard UVC device. In its 256×384 YUYV mode, each frame holds:
+
+- **rows 0–191:** the camera's own processed image (8-bit, Y channel)
+- **rows 192–383:** one little-endian `UInt16` per pixel with the temperature
+  - Tiny1-B: `T[°C] = raw / 16 − 273.15`
+  - Tiny1-C, P2 Pro, TC001: `T[°C] = raw / 64 − 273.15`
+
+ThermalViewer asks AVFoundation for the native, unscaled `yuvs` format so the raw bytes survive.
+It then detects the scale factor and byte order from the first frames by checking which interpretation gives plausible, smooth temperatures.
+You can override this under *Advanced › Decoding*.
+
+Shutter / FFC uses vendor control requests on the default control pipe:
+
+| Module | Request |
+|---|---|
+| Tiny1-B | `bmRequestType 0x41, bRequest 0x20, wValue 0x0000, wIndex 0x0345`, 1 byte `00` |
+| Tiny1-C | `0x41, 0x45, 0x0078, 0x1d00` with `0c 41 01 00 00 00 00 00`, then `0d c1 00 00 00 00 00 00` |
+
+The cameras also calibrate on their own, so the shutter button is optional.
+
+The protocol details were worked out by analysing the vendor's Windows software, for interoperability.
+This project is not affiliated with InfiRay or any camera vendor.
+
+## Troubleshooting
+
+1. **No image, or "No thermal format found":** the camera does not offer a double-height format to macOS.
+2. **Image works but temperatures are nonsense:** try the other modes under *Advanced › Decoding*.
+3. **Temperatures slightly off:** check against references (ice water ≈ 0 °C, boiling water ≈ 100 °C at sea level) and adjust emissivity or offset.
+
+In cases 1 and 2, use *Camera › Raw Data Dump*. It writes ten raw frames plus device and format info to `/tmp/thermalviewer_dump_<time>.tar.gz`. Attach that file to an issue.
+
+## Project layout
+
+```
+Sources/ThermalViewer/
+  ThermalCore.swift       frame layout, decoding, auto-detection, statistics
+  CameraPipeline.swift    AVFoundation frame callback, rendering, raw dump
+  AppModel.swift          camera session, settings, snapshot, shutter
+  UVCVendorControl.swift  IOKit vendor control requests (shutter)
+  ColorMapper.swift       temperature -> colour, AGC
+  Palettes.swift          generated by tools/gen_palettes.py
+  Views.swift, ThermalViewerApp.swift, L10n.swift
+```
+
+## License
+
+MIT, see [LICENSE](LICENSE).
